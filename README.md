@@ -54,7 +54,19 @@ Claude ажлыг **шууд гүйцэтгэнэ** — тодорхой ажи�
 
 ## Claude-ийн хамгаалалт
 
-Read/Glob/Grep/Edit/Write, `git status/diff/log/show` (`git -C <repo>` хэлбэрээр ч), `node --test/--check`, `npm test`, `npm run lint/build`, `npx tsc/eslint` зөвшөөрөгдсөн. Хориотой: `git commit/push/pull/reset/checkout/switch/restore/clean/stash/rebase/merge/revert/cherry-pick/am/apply/config`, `npm install/publish`, `pm2`, WebFetch/WebSearch. `--max-budget-usd`, `timeout_min`. `Skill` хэрэгсэл зөвшөөрөгдсөн тул `~/.claude/skills`-д суулгасан skill-үүдийг (tdd, diagnosing-bugs, codebase-design, ui-ux-pro-max г.м.) ашиглана; skill-ийн туслах script-ээс зөвхөн `SKILL_SCRIPTUUD`-д бүртгэсэнийг (`ui-ux-pro-max/scripts/search.py`, Python 3 шаардлагатай) үнэмлэхүй замаар нь ажиллуулна. Өөрчлөлт зөвхөн working tree-д үлдэнэ — өөрөө хянаж commit эсвэл буцаана.
+Read/Glob/Grep/Edit/Write, `git status/diff/log/show` (`git -C <repo>` хэлбэрээр ч), `node --test/--check`, `npm test`, `npm run lint/build`, `npx tsc/eslint` зөвшөөрөгдсөн. Хориотой: `git commit/push/pull/reset/checkout/switch/restore/clean/stash/rebase/merge/revert/cherry-pick/am/apply/config`, `npm install/publish`, `pm2`, WebFetch/WebSearch. `--max-budget-usd`, `timeout_min`. `Skill` хэрэгсэл зөвшөөрөгдсөн тул `~/.claude/skills`-д суулгасан skill-үүдийг (tdd, diagnosing-bugs, codebase-design, ui-ux-pro-max г.м.) ашиглана; skill-ийн туслах script-ээс зөвхөн `SKILL_SCRIPTUUD`-д бүртгэсэнийг үнэмлэхүй замаар нь ажиллуулна:
+
+- `ui-ux-pro-max/scripts/search.py` (Python 3)
+- `design-taste-frontend/scripts/*.mjs` болон `assets/{layout,backgrounds}/*.mjs` — нэр бүрээр нь бүртгэсэн (Node 22+). Суулгах: `npx skills add -g https://github.com/Leonxlnx/taste-skill --skill design-taste-frontend`
+- `impeccable/scripts/impeccable[.cmd] <verb>` — зөвхөн `IMPECCABLE_VERBUUD`-д бүртгэсэн verb. `hooks`, `doctor --fix`, `pin` (тохиргоо бичнэ), `live*`, `serve-question` (background server) хориотой. Суулгах: `npx impeccable install -y --providers=claude --user --no-hooks`
+
+Skill-ийг **user scope**-оор (`~/.claude/skills`) суулгана. Repo доторх `.claude/skills/`-ийн script-ийг зөвшөөрөхгүй: Claude repo-д Edit/Write эрхтэй тул script-ийг дарж бичээд ажиллуулж чадна. Өөрчлөлт зөвхөн working tree-д үлдэнэ — өөрөө хянаж commit эсвэл буцаана.
+
+## Процесс, нөөцийн хязгаар
+
+Ажил бүрийн Claude ба түүний асаасан бүх процесс (dev server, хөтөч, MCP, script) нэг Windows Job Object-д орно ([src/protsess.rs](src/protsess.rs)). Ажил дуусах, цуцлах, timeout болох, service зогсох эсвэл унахад бүгд хамт унтарна. `[claude]` хэсгийн `ram_gb` (анхдагч 6), `cpu_khuvi` (анхдагч 50) нь нэг ажлын дээд хязгаар, 0 бол хязгааргүй. Хязгаар ажил бүрт тусдаа тул `zereg_max × ram_gb`-г компьютерийн RAM-аас бага байлга.
+
+Ажил дуусах, унах, timeout болоход явцын логт `📊 RAM: …` мөр бичигдэнэ: ажлын дээд хэрэглээ ба ажиллах хугацаанд компьютерийн сул санах ой (RAM + pagefile) хамгийн багадаа хэд байсан. «Claude процесс унасан (0xC0000409)» бол энэ мөрийн `⚠`-ээс аль хязгаарт тулсныг хар; `⚠` байхгүй бол шалтгаан өөр байж болно (сул санах ойг 2 секунд тутам хэмждэг тул богино оргил алдагдаж болно).
 
 ## Дизайныг зурагтай харьцуулах
 

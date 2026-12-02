@@ -40,6 +40,10 @@ repo_undsen = "D:/Work"
 exe = "C:/Users/pc/.local/bin/claude.exe"
 budget_usd = 5.0        # нэг ажлын зардлын дээд хязгаар
 timeout_min = 60
+# Нэг ажлын бүх процессын (Claude, build, dev server, хөтөч) нийт хязгаар, 0 = хязгааргүй.
+# Ажил бүрт тусдаа үйлчилнэ: zereg_max × ram_gb нь компьютерийн RAM-аас бага байвал зохино.
+ram_gb = 6
+cpu_khuvi = 50           # компьютерийн нийт CPU-ийн хувь
 # VS Code-ийн Claude-тай ижил Opus 5.5. Хоосон бол Claude Code-ийн
 # headless анхдагч загвар (Sonnet) ажиллана.
 model = "claude-opus-5-5"

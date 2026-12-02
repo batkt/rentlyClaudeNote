@@ -5,7 +5,10 @@
 //  - Зөвхөн ZUVSHUURUL дахь tool-ууд; -p горимд бусад нь автоматаар татгалзагдана.
 //  - git commit/push/reset/checkout, npm install, pm2, вэб хандалтыг тусгайлан хориглоно.
 //  - --max-budget-usd ба timeout.
+//  - Claude ба түүний асаасан бүх процесс нэг бүлэгт (protsess.rs): ажил дуусахад хамт
+//    унтарна, RAM/CPU-ийн хязгаартай.
 
+use crate::protsess::{suld_sanakh_oi, Buleg};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{path::Path, process::Stdio, time::Duration};
@@ -63,21 +66,103 @@ fn zuvshuurul_jagsaalt(shalgalt_dir: &str) -> Vec<String> {
     v
 }
 
-/// ~/.claude/skills-д суулгасан skill-ийн туслах script-үүд. Зөвхөн тухайн
-/// script-ийн үнэмлэхүй замаар ажиллуулах эрх (дурын `python <файл>` биш).
-const SKILL_SCRIPTUUD: &[&str] = &["ui-ux-pro-max/scripts/search.py"];
+/// ~/.claude/skills-д суулгасан skill-ийн туслах script-ийг ажиллуулах эрх.
+///
+/// Зөвхөн user scope (~/.claude/skills): Claude тэр хавтсанд бичих эрхгүй.
+/// Repo доторх `.claude/skills/`-ийн script-ийг зөвшөөрвөл Claude Edit/Write-аар
+/// дарж бичээд ажиллуулж чадах тул дурын код ажиллуулах эрхтэй адил болно.
+enum SkillKomand {
+    /// `<ажиллуулагч> <үнэмлэхүй зам> [аргумент]` — дурын `node <файл>` биш.
+    Script { ajilluulagch: &'static [&'static str], zam: &'static str },
+    /// Гүйцэтгэх launcher, зөвхөн нэрлэсэн verb-ээр (`<зам> <verb> [аргумент]`).
+    Launcher { zamuud: &'static [&'static str], verbuud: &'static [&'static str] },
+}
+
+const PYTHON: &[&str] = &["python", "python3"];
+const NODE: &[&str] = &["node"];
+
+const fn node(zam: &'static str) -> SkillKomand {
+    SkillKomand::Script { ajilluulagch: NODE, zam }
+}
+
+const SKILL_SCRIPTUUD: &[SkillKomand] = &[
+    SkillKomand::Script { ajilluulagch: PYTHON, zam: "ui-ux-pro-max/scripts/search.py" },
+    // taste-skill (`npx skills add -g https://github.com/Leonxlnx/taste-skill --skill design-taste-frontend`), Node 22+
+    node("design-taste-frontend/scripts/consistency.mjs"),
+    node("design-taste-frontend/scripts/copy-lint.mjs"),
+    node("design-taste-frontend/scripts/effects.mjs"),
+    node("design-taste-frontend/scripts/gate.mjs"),
+    node("design-taste-frontend/scripts/icons.mjs"),
+    node("design-taste-frontend/scripts/moments.mjs"),
+    node("design-taste-frontend/scripts/perf.mjs"),
+    node("design-taste-frontend/scripts/photos.mjs"),
+    node("design-taste-frontend/scripts/shoot.mjs"),
+    node("design-taste-frontend/scripts/start.mjs"),
+    node("design-taste-frontend/assets/layout/check.mjs"),
+    node("design-taste-frontend/assets/layout/deal.mjs"),
+    node("design-taste-frontend/assets/backgrounds/check.mjs"),
+    node("design-taste-frontend/assets/backgrounds/pick.mjs"),
+    // impeccable (`npx impeccable install -y --providers=claude --user --no-hooks`)
+    SkillKomand::Launcher {
+        zamuud: &["impeccable/scripts/impeccable", "impeccable/scripts/impeccable.cmd"],
+        verbuud: IMPECCABLE_VERBUUD,
+    },
+];
+
+/// Хассан verb: `hooks`, `doctor --fix` (settings-д hook = дурын команд бичнэ), `pin`
+/// (skills хавтсанд бичнэ), `live*`/`serve-question`/`component-review serve` (ажлын
+/// дараа ч үлдэх background server), `generate-image`.
+const IMPECCABLE_VERBUUD: &[&str] = &[
+    "context",
+    "detect",
+    "detect-csp",
+    "shot",
+    "first-viewport",
+    "motion-capture",
+    "signals",
+    "ignores",
+    "whoami",
+    "design-compact",
+    "surface-brief",
+    "comp-spec",
+    "comp-diff",
+    "concept-seed",
+    "embed-prompt",
+    "font-fetch",
+    "build-phase",
+    "audit-storage",
+    "critique-storage",
+    "foundations",
+    "doctor --json",
+    "component-review plan",
+    "component-review status",
+    "component-review capture",
+    "component-review verify",
+];
 
 fn skill_script_erkh(home: Option<&str>) -> Vec<String> {
     let Some(home) = home.map(|h| h.trim().trim_end_matches(['\\', '/'])).filter(|h| !h.is_empty())
     else {
         return Vec::new();
     };
-    let home = home.replace('\\', "/");
+    let skills = format!("{}/.claude/skills", home.replace('\\', "/"));
     let mut v = Vec::new();
-    for s in SKILL_SCRIPTUUD {
-        for py in ["python", "python3"] {
-            v.push(format!("Bash({py} {home}/.claude/skills/{s})"));
-            v.push(format!("Bash({py} {home}/.claude/skills/{s} *)"));
+    for k in SKILL_SCRIPTUUD {
+        match k {
+            SkillKomand::Script { ajilluulagch, zam } => {
+                for a in *ajilluulagch {
+                    v.push(format!("Bash({a} {skills}/{zam})"));
+                    v.push(format!("Bash({a} {skills}/{zam} *)"));
+                }
+            }
+            SkillKomand::Launcher { zamuud, verbuud } => {
+                for zam in *zamuud {
+                    for verb in *verbuud {
+                        v.push(format!("Bash({skills}/{zam} {verb})"));
+                        v.push(format!("Bash({skills}/{zam} {verb} *)"));
+                    }
+                }
+            }
         }
     }
     v
@@ -132,6 +217,12 @@ pub struct ClaudeTokhirgoo {
     /// push хийх repo-ууд (жишээ нь ["irtsBack", "irtsWeb"]). Хоосон бол аль нь ч биш.
     #[serde(default)]
     pub avtomat_push: Vec<String>,
+    /// Нэг ажлын бүх процессын (Claude, dev server, хөтөч…) нийт RAM, GB. 0 = хязгааргүй
+    #[serde(default = "default_ram")]
+    pub ram_gb: u32,
+    /// Нэг ажлын дээд CPU, компьютерийн нийт CPU-ийн хувиар. 0 = хязгааргүй
+    #[serde(default = "default_cpu")]
+    pub cpu_khuvi: u32,
 }
 
 impl Default for ClaudeTokhirgoo {
@@ -144,6 +235,8 @@ impl Default for ClaudeTokhirgoo {
             bokhir_repo_zuvshuurukh: false,
             git_pull: true,
             avtomat_push: Vec::new(),
+            ram_gb: default_ram(),
+            cpu_khuvi: default_cpu(),
         }
     }
 }
@@ -163,6 +256,12 @@ fn default_budget() -> f64 {
 }
 fn default_timeout() -> u64 {
     60
+}
+fn default_ram() -> u32 {
+    6
+}
+fn default_cpu() -> u32 {
+    50
 }
 
 /// Prompt-д оруулах ажлын агуулга
@@ -498,6 +597,47 @@ pub struct ClaudeUr {
     pub butets: Option<Value>,
 }
 
+/// Ажлын санах ойн хэрэглээ (byte). None = хэмжиж чадаагүй.
+struct Nuuts {
+    deed: Option<u64>,
+    khyazgaar_gb: u32,
+    suld_min: Option<u64>,
+}
+
+impl std::fmt::Display for Nuuts {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        const GB: f64 = (1u64 << 30) as f64;
+        let gb = |b: Option<u64>| b.map(|b| b as f64 / GB);
+        let bich = |v: Option<f64>| v.map_or("хэмжиж чадсангүй".into(), |v| format!("{v:.1}"));
+        let (deed, suld) = (gb(self.deed), gb(self.suld_min));
+        let khyazgaar = f64::from(self.khyazgaar_gb);
+
+        write!(f, "RAM: ажлын дээд хэрэглээ {}", bich(deed))?;
+        if self.khyazgaar_gb > 0 {
+            write!(f, "/{} GB", self.khyazgaar_gb)?;
+        } else {
+            write!(f, " GB (хязгааргүй)")?;
+        }
+        write!(f, ", компьютерийн сул санах ой хамгийн багадаа {} GB", bich(suld))?;
+        // Багтаагүй хүсэлт хэрэглээнд тооцогдохгүй байж болох тул хязгаараас арай доогуур
+        if self.khyazgaar_gb > 0 && deed.is_some_and(|d| d >= khyazgaar * 0.97) {
+            write!(f, " ⚠ ажлын RAM хязгаарт тулсан эсвэл ойртсон")?;
+        }
+        if suld.is_some_and(|s| s < 1.0) {
+            write!(f, " ⚠ компьютерийн санах ой дуусах дөхсөн")?;
+        }
+        Ok(())
+    }
+}
+
+/// Windows-ийн NTSTATUS алдааны код (0xC…) — процесс өөрөө гараагүй, унасан.
+fn unasan_kod(kod: Option<i32>) -> Option<u32> {
+    kod.map(|k| k as u32).filter(|k| *k >= 0xC000_0000 && *k < 0xD000_0000)
+}
+
+/// Компьютерийн сул санах ойг хэмжих давтамж
+const SANAKH_OI_KHEMJIKH: Duration = Duration::from_secs(2);
+
 pub fn tovch(s: &str, n: usize) -> String {
     let s = s.replace(['\n', '\r'], " ");
     if s.chars().count() > n {
@@ -746,7 +886,8 @@ pub fn prompt_beltgey(a: &Ajil, bokhir: &[String]) -> String {
 1. {journam1} Холбогдох кодыг олж, одоогийн бүтэц, нэршил, хэв маягийг дагаж өөрчил.
 2. {journam2} Хүссэнээс хэтэрсэн рефактор хийхгүй.
 3. Холбогдох тест, lint, type check, build-ийг боломжтой бол ажиллуул. Унасан бол унасан гэж бич, давсан гэж бүү хэл.
-4. Bash команд бүрийг `cd`, `&&`, `;`, `|`-гүй ганц команд болгож ажиллуул, нийлмэл команд автоматаар татгалзагдана. Өөр repo-г `git -C <зам> status` хэлбэрээр шалга.
+4. Компьютерийн нөөцийг хэмнэ: зөвхөн өөрчилсөн хуудас, компонентоо зурагла (бүх хуудсыг биш), build, dev server, хөтчийг зэрэг олноор бүү ажиллуул. Асаасан server, background процессоо хэрэг дуусмагц унтраа. Ажлын нийт RAM, CPU хязгаартай — хэтэрвэл процесс унана.
+5. Bash команд бүрийг `cd`, `&&`, `;`, `|`-гүй ганц команд болгож ажиллуул, нийлмэл команд автоматаар татгалзагдана. Өөр repo-г `git -C <зам> status` хэлбэрээр шалга.
 
 Хатуу дүрэм:
 - git commit, push, deploy, production service restart хийхгүй. Өөрчлөлт зөвхөн local working tree-д үлдэнэ.
@@ -821,9 +962,18 @@ pub async fn ajilluulya(
         .stderr(Stdio::piped())
         .kill_on_drop(true);
 
+    let buleg = Buleg::shine(t.ram_gb, t.cpu_khuvi)
+        .map_err(|e| format!("Процессын бүлэг үүсгэж чадсангүй: {e}"))?;
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("'{}' ажиллуулж чадсангүй: {e}", t.exe))?;
+    // Claude дэд процесс асаахаас өмнө, spawn-ы дараа шууд. Чадахгүй бол хамгаалалтгүй
+    // ажиллуулахгүй — child drop болж зогсоно.
+    child
+        .raw_handle()
+        .ok_or_else(|| std::io::Error::other("claude шууд гарсан"))
+        .and_then(|h| buleg.nemye(h))
+        .map_err(|e| format!("Claude-г процессын бүлэгт оруулж чадсангүй: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin
             .write_all(prompt.as_bytes())
@@ -840,7 +990,7 @@ pub async fn ajilluulya(
     let mut zardal_usd = None;
     let mut aldaa_ur = false;
     let mut butets: Option<Value> = None;
-    let unshilt = async {
+    let murnuud = async {
         let mut lines = BufReader::new(stdout).lines();
         while let Ok(Some(line)) = lines.next_line().await {
             let _ = std::io::Write::write_all(&mut stream_file, format!("{line}\n").as_bytes());
@@ -857,10 +1007,36 @@ pub async fn ajilluulya(
                 butets = v.get("structured_output").filter(|s| !s.is_null()).cloned();
             }
         }
-        child.wait().await
     };
-    let status = tokio::time::timeout(Duration::from_secs(timeout_min.max(1) * 60), unshilt)
-        .await
+    // Claude гармагц үлдсэн дэд процессыг унтраана. Тэд stdout/stderr-ийг өвлөсөн байвал
+    // EOF ирэхгүй тул уншиж дуусахыг хүлээхээс өмнө хийнэ.
+    let garakh = async {
+        let status = child.wait().await;
+        buleg.untraaya().and(status)
+    };
+    let unshilt = async { tokio::join!(garakh, murnuud).0 };
+    // Унасны дараа санах ой суларчихдаг тул явцын дунд хэмжинэ
+    let mut suld_min: Option<u64> = None;
+    let khemjilt = async {
+        let mut interval = tokio::time::interval(SANAKH_OI_KHEMJIKH);
+        loop {
+            interval.tick().await;
+            if let Ok(b) = suld_sanakh_oi() {
+                suld_min = Some(suld_min.map_or(b, |m| m.min(b)));
+            }
+        }
+    };
+    let ur = tokio::select! {
+        r = tokio::time::timeout(Duration::from_secs(timeout_min.max(1) * 60), unshilt) => r,
+        () = khemjilt => unreachable!("хэмжилт дуусдаггүй"),
+    };
+    let nuuts = Nuuts {
+        deed: buleg.ram_deed().ok(),
+        khyazgaar_gb: t.ram_gb,
+        suld_min,
+    };
+    yavts(&format!("📊 {nuuts}"));
+    let status = ur
         .map_err(|_| format!("Claude {timeout_min} минутад дуусаагүй — зогсоолоо"))?
         .map_err(|e| format!("Claude: {e}"))?;
 
@@ -873,6 +1049,9 @@ pub async fn ajilluulya(
         } else {
             tovch(&err, 500)
         };
+        if let Some(kod) = unasan_kod(status.code()) {
+            return Err(format!("Claude процесс унасан (0x{kod:08X}). {nuuts}. {tailbar}").trim_end().into());
+        }
         return Err(format!("Claude exit {:?}: {tailbar}", status.code()));
     }
     Ok(ClaudeUr { zardal_usd, butets })
@@ -1011,6 +1190,7 @@ mod tests {
         assert!(p.contains("tureesBack: D:/Work/tureesBack"));
         assert!(p.contains("zurag-1.png — алдааны дэлгэц"));
         assert!(p.contains("git commit, push, deploy"));
+        assert!(p.contains("зөвхөн өөрчилсөн хуудас"));
         assert!(p.contains("D:/Work/turees") && p.contains("буцаахгүй"));
     }
 
@@ -1126,8 +1306,27 @@ mod tests {
         let zam = "C:/Users/pc/.claude/skills/ui-ux-pro-max/scripts/search.py";
         assert!(v.contains(&format!("Bash(python {zam})")));
         assert!(v.contains(&format!("Bash(python {zam} *)")));
-        // Дурын python script ажиллуулах эрх нэмэгдээгүй
-        assert!(v.iter().all(|x| x.contains(zam)), "{v:?}");
+        let skills = "C:/Users/pc/.claude/skills/";
+        let taste = format!("{skills}design-taste-frontend/scripts/gate.mjs");
+        assert!(v.contains(&format!("Bash(node {taste})")));
+        assert!(v.contains(&format!("Bash(node {taste} *)")));
+        let imp = format!("{skills}impeccable/scripts/impeccable");
+        assert!(v.contains(&format!("Bash({imp} detect *)")));
+        assert!(v.contains(&format!("Bash({imp}.cmd context)")));
+        assert!(v.contains(&format!("Bash({imp} doctor --json)")));
+        // Дурын script, skills хавтсаас гадуурх зам, wildcard зам нэмэгдээгүй
+        for x in &v {
+            let x = x.strip_prefix("Bash(").unwrap();
+            let zam = if x.starts_with(skills) { x } else { x.split_once(' ').unwrap().1 };
+            assert!(zam.starts_with(skills), "{x}");
+            let zam_khesg = zam.split(' ').next().unwrap();
+            assert!(!zam_khesg.contains('*') && !zam_khesg.contains(".."), "{x}");
+        }
+        // Тохиргоо бичих, background server асаах verb хориотой
+        for verb in ["hooks", "pin", "doctor --fix", "live", "live-server", "serve-question", "component-review serve", "generate-image"] {
+            let (yag, ugtvar) = (format!("Bash({imp} {verb})"), format!("Bash({imp} {verb} "));
+            assert!(!v.iter().any(|x| *x == yag || x.starts_with(&ugtvar)), "{verb}");
+        }
         assert!(ZUVSHUURUL.contains(&"Skill"));
     }
 
@@ -1136,10 +1335,16 @@ mod tests {
         let v = zuvshuurul_jagsaalt("D:/data/a/shalgalt");
         let node: Vec<_> = v.iter().filter(|x| x.starts_with("Bash(node ")).collect();
         assert!(node.iter().any(|x| *x == "Bash(node D:/data/a/shalgalt/*)"));
-        // Дурын `node <файл>`, `node -e` эрх нэмэгдээгүй
-        assert!(node
-            .iter()
-            .all(|x| x.starts_with("Bash(node --") || x.starts_with("Bash(node D:/data/a/shalgalt/")));
+        // Дурын `node <файл>`, `node -e` эрх нэмэгдээгүй: shalgalt хавтас эсвэл
+        // ~/.claude/skills доторх нэрлэсэн .mjs script л
+        let skill = |x: &str| {
+            x.split(' ').nth(1).map(|z| z.trim_end_matches(')')).is_some_and(|z| {
+                z.contains("/.claude/skills/") && z.ends_with(".mjs") && !z.contains('*') && !z.contains("..")
+            })
+        };
+        assert!(node.iter().all(|x| x.starts_with("Bash(node --")
+            || x.starts_with("Bash(node D:/data/a/shalgalt/")
+            || skill(x)));
     }
 
     #[test]
@@ -1167,7 +1372,17 @@ await htmlZuragBolgokh('<h1>Нэхэмжлэл</h1>', '{zam}/ur.png', {{ urgun: 
             ),
         )
         .unwrap();
-        let o = std::process::Command::new("node").arg(&script).output().unwrap();
+        // Бодит ажилтай адил процессын бүлэг дотор: Edge хязгаар дотор ажиллах ёстой
+        let t = ClaudeTokhirgoo::default();
+        let buleg = Buleg::shine(t.ram_gb, t.cpu_khuvi).unwrap();
+        let c = std::process::Command::new("node")
+            .arg(&script)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        buleg.nemye(std::os::windows::io::AsRawHandle::as_raw_handle(&c)).unwrap();
+        let o = c.wait_with_output().unwrap();
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         let png = std::fs::read(format!("{zam}/ur.png")).unwrap();
         assert_eq!(&png[1..4], b"PNG");
@@ -1306,6 +1521,133 @@ await htmlZuragBolgokh('<h1>Нэхэмжлэл</h1>', '{zam}/ur.png', {{ urgun: 
         let a = claude_args(&t, "D:/data/a/shalgalt", false);
         let schema: Value = serde_json::from_str(&utga(&a, "--json-schema")).unwrap();
         assert_eq!(schema["properties"]["asuultuud"]["maxItems"], 0);
+    }
+
+    /// `claude.exe`-ийн оронд: дэд процесс (ping) асааж PID-ийг нь cwd/pid.txt-д бичнэ.
+    /// cwd/khuleekh байвал дуусахгүй хүлээнэ, эс бөгөөс result event бичээд гарна.
+    const KHUURAMCH_CLAUDE: &str = r##"
+use std::{fs, path::Path, process::Command, thread::sleep, time::Duration};
+fn main() {
+    let c = Command::new("ping").args(["-n", "40", "127.0.0.1"]).spawn().unwrap();
+    fs::write("pid.tmp", c.id().to_string()).unwrap();
+    fs::rename("pid.tmp", "pid.txt").unwrap();
+    if Path::new("khuleekh").exists() { sleep(Duration::from_secs(40)); }
+    if Path::new("unakh").exists() { std::process::exit(-1073740791); }
+    println!("{}", r#"{"type":"result","is_error":false,"structured_output":{"tailan":"ok"}}"#);
+}
+"##;
+
+    fn khuuramch_claude(ner: &str) -> (PathBuf, ClaudeTokhirgoo) {
+        let root = std::env::temp_dir().join(format!("rcn-job-{ner}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let (src, exe) = (root.join("claude.rs"), root.join("claude.exe"));
+        std::fs::write(&src, KHUURAMCH_CLAUDE).unwrap();
+        let o = std::process::Command::new("rustc").arg(&src).arg("-o").arg(&exe).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let t = ClaudeTokhirgoo { exe: exe.display().to_string(), ..Default::default() };
+        (root, t)
+    }
+
+    fn amid(pid: &str) -> bool {
+        let o = std::process::Command::new("tasklist")
+            .args(["/NH", "/FO", "CSV", "/FI", &format!("PID eq {pid}")])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&o.stdout).contains(&format!("\"{pid}\""))
+    }
+
+    async fn untarsan(pid: &str) -> bool {
+        for _ in 0..30 {
+            if !amid(pid) {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        false
+    }
+
+    #[tokio::test]
+    async fn tsutslakhad_ded_protsess_uldekhgui() {
+        let (root, t) = khuuramch_claude("tsutslakh");
+        std::fs::write(root.join("khuleekh"), "").unwrap();
+        let (repos, stream, pid_zam) =
+            ([root.display().to_string()], root.join("c.jsonl"), root.join("pid.txt"));
+        {
+            let fut = ajilluulya(&t, true, "x", &repos, &root, &stream, |_| {});
+            tokio::pin!(fut);
+            let pid_khuleekh = async {
+                while !pid_zam.exists() {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            };
+            tokio::select! {
+                _ = &mut fut => panic!("хуурамч claude эрт дууслаа"),
+                _ = pid_khuleekh => {}
+            }
+            assert!(amid(&std::fs::read_to_string(&pid_zam).unwrap()));
+        } // цонхноос цуцлахтай адил: future drop
+        let pid = std::fs::read_to_string(&pid_zam).unwrap();
+        assert!(untarsan(&pid).await, "дэд процесс {pid} үлдсэн");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn duusakhad_ded_protsess_uldekhgui() {
+        let (root, t) = khuuramch_claude("duusakh");
+        let repos = [root.display().to_string()];
+        // Дэд процесс stdout-ийг өвлөсөн ч claude гармагц ажил дуусна
+        let ur = tokio::time::timeout(
+            Duration::from_secs(15),
+            ajilluulya(&t, true, "x", &repos, &root, &root.join("c.jsonl"), |_| {}),
+        )
+        .await
+        .expect("claude гарсан ч ажил дуусаагүй")
+        .unwrap();
+        assert_eq!(ur.butets.unwrap()["tailan"], "ok");
+        let pid = std::fs::read_to_string(root.join("pid.txt")).unwrap();
+        assert!(untarsan(&pid).await, "дэд процесс {pid} үлдсэн");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn unasan_shaltgaan_oilgomjtoi() {
+        let (root, t) = khuuramch_claude("unakh");
+        std::fs::write(root.join("unakh"), "").unwrap();
+        let murnuud = std::sync::Mutex::new(Vec::new());
+        let aldaa = ajilluulya(
+            &t,
+            true,
+            "x",
+            &[root.display().to_string()],
+            &root,
+            &root.join("c.jsonl"),
+            |m| murnuud.lock().unwrap().push(m.to_string()),
+        )
+        .await
+        .err()
+        .expect("унасан ажил алдаа буцаана");
+        assert!(aldaa.contains("Claude процесс унасан (0xC0000409)"), "{aldaa}");
+        assert!(aldaa.contains("/6 GB"), "{aldaa}");
+        // Амжилттай, амжилтгүй аль ч ажлын логт RAM-ийн хэрэглээ үлдэнэ
+        let murnuud = murnuud.into_inner().unwrap();
+        assert!(murnuud.iter().any(|m| m.starts_with("📊 RAM")), "{murnuud:?}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn ram_tailbar() {
+        const GB: u64 = 1 << 30;
+        let n = |deed, khyazgaar_gb, suld_min| Nuuts { deed, khyazgaar_gb, suld_min }.to_string();
+        let khevin = n(Some(3 * GB), 6, Some(4 * GB));
+        assert!(khevin.contains("3.0/6 GB") && khevin.contains("4.0 GB"), "{khevin}");
+        assert!(!khevin.contains('⚠'), "{khevin}");
+        assert!(n(Some(6 * GB - GB / 32), 6, Some(4 * GB)).contains("⚠ ажлын RAM хязгаарт"));
+        assert!(n(Some(3 * GB), 6, Some(GB / 2)).contains("⚠ компьютерийн санах ой"));
+        // Хязгааргүй үед хязгаарт тулсан гэж хэлэхгүй; хэмжиж чадаагүйг 0 гэж харуулахгүй
+        assert!(!n(Some(9 * GB), 0, Some(4 * GB)).contains('⚠'));
+        let medekhgui = n(None, 6, None);
+        assert!(medekhgui.contains("хэмжиж чадсангүй") && !medekhgui.contains('⚠'), "{medekhgui}");
     }
 
     async fn bodit_ajilluulya(tailbar: &str, ner: &str) -> (AjliinUr, String) {
