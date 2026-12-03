@@ -217,6 +217,11 @@ pub struct ClaudeTokhirgoo {
     /// push хийх repo-ууд (жишээ нь ["irtsBack", "irtsWeb"]). Хоосон бол аль нь ч биш.
     #[serde(default)]
     pub avtomat_push: Vec<String>,
+    /// Ажил бүрт Claude заавал бүтнээр нь унших doc: "<repo>/<хавтас эсвэл файл>".
+    /// Бусад doc-оос ажилд хамаарахыг нь л уншина. `CLAUDE.md` автоматаар ачаалагддаг
+    /// тул энд бичихгүй.
+    #[serde(default)]
+    pub zaaval_doc: Vec<String>,
     /// Нэг ажлын бүх процессын (Claude, dev server, хөтөч…) нийт RAM, GB. 0 = хязгааргүй
     #[serde(default = "default_ram")]
     pub ram_gb: u32,
@@ -235,6 +240,7 @@ impl Default for ClaudeTokhirgoo {
             bokhir_repo_zuvshuurukh: false,
             git_pull: true,
             avtomat_push: Vec::new(),
+            zaaval_doc: Vec::new(),
             ram_gb: default_ram(),
             cpu_khuvi: default_cpu(),
         }
@@ -284,6 +290,8 @@ pub struct Ajil<'a> {
     pub umnukh_uurchlult: &'a [String],
     /// Туршилтын script, зураг гаргах хавтас (`shalgalt_beltgey`)
     pub shalgalt_dir: &'a str,
+    /// Repo-уудын doc-ийн жагсаалт (`doc::jagsaalt`) — агуулга биш, зам ба гарчиг
+    pub doc_jagsaalt: &'a str,
     /// Хэрэглэгчийн шийдэх зүйл гарвал Claude зогсоод асууж болох эсэх
     /// (ажлын `asuultAsuukh`, анхдагч true)
     pub asuukh: bool,
@@ -844,6 +852,13 @@ fn aguulga_khesg(a: &Ajil, bokhir: &[String]) -> String {
     )
 }
 
+/// Repo-уудын doc-ийн жагсаалт («Журам»-ын 1-р алхам үүнийг ашиглана)
+fn doc_khesg(a: &Ajil) -> String {
+    let j = a.doc_jagsaalt.trim();
+    let j = if j.is_empty() { "(doc алга)" } else { j };
+    format!("\n## Doc жагсаалт\nЗам нь тухайн repo-гийн хавтаснаас эхэлнэ.\n{j}\n")
+}
+
 /// Хэрэглэгчээс хэзээ, хэрхэн асуух журам (`asuukh` үед)
 fn asuukh_khesg(a: &Ajil) -> String {
     if !a.asuukh {
@@ -865,6 +880,7 @@ fn asuukh_khesg(a: &Ajil) -> String {
 
 pub fn prompt_beltgey(a: &Ajil, bokhir: &[String]) -> String {
     let aguulga = aguulga_khesg(a, bokhir);
+    let docuud = doc_khesg(a);
     let todruulga = todruulga_khesg(a);
     let asuukh = asuukh_khesg(a);
     let kharagdakh = kharagdakh_khesg(a);
@@ -881,13 +897,14 @@ pub fn prompt_beltgey(a: &Ajil, bokhir: &[String]) -> String {
     format!(
         r#"Чи Zevtabs-ийн хөгжүүлэгчийн turees системийн «Claude ажил» цонхонд бичсэн ажлыг гүйцэтгэж байна.
 
-{aguulga}{todruulga}{asuukh}{kharagdakh}
+{aguulga}{docuud}{todruulga}{asuukh}{kharagdakh}
 Журам:
-1. {journam1} Холбогдох кодыг олж, одоогийн бүтэц, нэршил, хэв маягийг дагаж өөрчил.
-2. {journam2} Хүссэнээс хэтэрсэн рефактор хийхгүй.
-3. Холбогдох тест, lint, type check, build-ийг боломжтой бол ажиллуул. Унасан бол унасан гэж бич, давсан гэж бүү хэл.
-4. Компьютерийн нөөцийг хэмнэ: зөвхөн өөрчилсөн хуудас, компонентоо зурагла (бүх хуудсыг биш), build, dev server, хөтчийг зэрэг олноор бүү ажиллуул. Асаасан server, background процессоо хэрэг дуусмагц унтраа. Ажлын нийт RAM, CPU хязгаартай — хэтэрвэл процесс унана.
-5. Bash команд бүрийг `cd`, `&&`, `;`, `|`-гүй ганц команд болгож ажиллуул, нийлмэл команд автоматаар татгалзагдана. Өөр repo-г `git -C <зам> status` хэлбэрээр шалга.
+1. Код засахаас өмнө «Doc жагсаалт»-ын «ЗААВАЛ УНШ» тэмдэгтэй doc бүрийг бүтнээр нь унш. Бусдаас зөвхөн ажилд хамаарахыг нь унш, хамаарах doc байхгүй бол алгас. `CLAUDE.md` ачаалагдсан бол дахин бүү унш. Бусад том файлаас хэрэгтэй хэсгийг Grep-ээр ол. Doc дахь стандарт, шалгах жагсаалтыг дагаж, шалгасан дүнгээ тайланд бич; энэ prompt-той зөрвөл prompt давамгайлна. Doc кодтой зөрвөл кодыг баримталж, зөрүүг тайландаа бич. Уншсан doc-оо тайланд жагсаа (уншаагүй бол «байхгүй»).
+2. {journam1} Холбогдох кодыг олж, одоогийн бүтэц, нэршил, хэв маягийг дагаж өөрчил.
+3. {journam2} Хүссэнээс хэтэрсэн рефактор хийхгүй.
+4. Холбогдох тест, lint, type check, build-ийг боломжтой бол ажиллуул. Унасан бол унасан гэж бич, давсан гэж бүү хэл.
+5. Компьютерийн нөөцийг хэмнэ: зөвхөн өөрчилсөн хуудас, компонентоо зурагла (бүх хуудсыг биш), build, dev server, хөтчийг зэрэг олноор бүү ажиллуул. Асаасан server, background процессоо хэрэг дуусмагц унтраа. Ажлын нийт RAM, CPU хязгаартай — хэтэрвэл процесс унана.
+6. Bash команд бүрийг `cd`, `&&`, `;`, `|`-гүй ганц команд болгож ажиллуул, нийлмэл команд автоматаар татгалзагдана. Өөр repo-г `git -C <зам> status` хэлбэрээр шалга.
 
 Хатуу дүрэм:
 - git commit, push, deploy, production service restart хийхгүй. Өөрчлөлт зөвхөн local working tree-д үлдэнэ.
@@ -901,6 +918,7 @@ pub fn prompt_beltgey(a: &Ajil, bokhir: &[String]) -> String {
 # {garchig}
 ## Хийсэн ажил
 ## Өөрчилсөн файлууд
+## Уншсан doc
 ## Тест / lint / build үр дүн
 ## Тодорхойгүй байсан зүйл, хийсэн таамаглал
 ## Үлдсэн ажил, зөвлөмж
@@ -1172,6 +1190,7 @@ mod tests {
                 tuukh: &[],
                 umnukh_uurchlult: &[],
                 shalgalt_dir: "D:/data/a/shalgalt",
+                doc_jagsaalt: "",
                 asuukh: true,
                 oilgolt: "",
                 asuultuud: &[],
@@ -1208,6 +1227,7 @@ mod tests {
                 tuukh: &[],
                 umnukh_uurchlult: &[],
                 shalgalt_dir: "D:/data/b/shalgalt",
+                doc_jagsaalt: "",
                 asuukh: true,
                 oilgolt: "",
                 asuultuud: &[],
@@ -1247,6 +1267,7 @@ mod tests {
                 tuukh: &tuukh,
                 umnukh_uurchlult: &["parking-v2".into()],
                 shalgalt_dir: "D:/data/c/shalgalt",
+                doc_jagsaalt: "",
                 asuukh: true,
                 oilgolt: "",
                 asuultuud: &[],
@@ -1460,6 +1481,7 @@ await htmlZuragBolgokh('<h1>Нэхэмжлэл</h1>', '{zam}/ur.png', {{ urgun: 
             tuukh: &[],
             umnukh_uurchlult: &[],
             shalgalt_dir: "D:/data/q/shalgalt",
+            doc_jagsaalt: "",
             asuukh,
             oilgolt,
             asuultuud,
@@ -1475,6 +1497,44 @@ await htmlZuragBolgokh('<h1>Нэхэмжлэл</h1>', '{zam}/ur.png', {{ urgun: 
         // Асуухыг унтраасан бол асуухгүй
         let p = prompt_beltgey(&ajil_jishee(false, &[], ""), &[]);
         assert!(p.contains("хэрэглэгчээс асуухгүй") && !p.contains("зогсоод асуу"));
+    }
+
+    #[test]
+    fn prompt_kod_zasakhaas_umnu_doc_unshuulna() {
+        let tuukh = [UmnukhEelj {
+            zaavar: String::new(),
+            ur: "# Өмнөх тайлан".into(),
+            aldaa: String::new(),
+        }];
+        let doc_jagsaalt = "### turees (D:/Work/turees)\n- docs/ECOSYSTEM.md (10 KB): Бүтэц";
+        let shine = Ajil {
+            doc_jagsaalt,
+            ..ajil_jishee(true, &[], "")
+        };
+        let nemelt = Ajil {
+            tuukh: &tuukh,
+            nemelt_zaavar: "дахин зас",
+            doc_jagsaalt,
+            ..ajil_jishee(false, &[], "")
+        };
+        // Шинэ ажил ба нэмэлт ээлж хоёуланд
+        for a in [shine, nemelt] {
+            let p = prompt_beltgey(&a, &[]);
+            let alkham = p
+                .lines()
+                .find(|m| m.starts_with("1. Код засахаас өмнө"))
+                .expect("doc унших алхам «Журам»-ын эхэнд байна");
+            for k in ["«Doc жагсаалт»", "«ЗААВАЛ УНШ» тэмдэгтэй doc бүрийг", "prompt давамгайлна", "зөвхөн ажилд хамаарахыг", "Grep", "кодыг баримталж"] {
+                assert!(alkham.contains(k), "{k} алга: {alkham}");
+            }
+            assert!(p.contains(&format!("## Doc жагсаалт\nЗам нь тухайн repo-гийн хавтаснаас эхэлнэ.\n{doc_jagsaalt}\n")));
+            assert!(p.find("## Doc жагсаалт").unwrap() < p.find("Журам:").unwrap());
+            assert!(p.find("Журам:").unwrap() < p.find(alkham).unwrap());
+            assert!(p.find(alkham).unwrap() < p.find("Холбогдох кодыг олж").unwrap());
+            assert!(p.contains("
+## Уншсан doc
+"));
+        }
     }
 
     #[test]
@@ -1671,6 +1731,7 @@ fn main() {
             tuukh: &[],
             umnukh_uurchlult: &[],
             shalgalt_dir: &shalgalt,
+            doc_jagsaalt: "",
             asuukh: true,
             oilgolt: "",
             asuultuud: &[],

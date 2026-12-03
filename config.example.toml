@@ -60,3 +60,8 @@ git_pull = true
 # local-д үлдэж цонхонд ⚠ харагдана. Хоосон бол хүн гараар commit хийнэ.
 avtomat_push = []
 # avtomat_push = ["irtsBack", "irtsWeb"]
+# Ажил бүрт Claude заавал бүтнээр нь унших .md: "<repo>/<хавтас эсвэл файл>".
+# CLAUDE.md автоматаар ачаалагддаг тул энд бичихгүй — байнга мөрдөх дүрмээ repo-гийн
+# CLAUDE.md-д бич. Том doc ажил бүрийн зардлыг нэмнэ. Хоосон бол заавал унших doc байхгүй.
+zaaval_doc = []
+# zaaval_doc = ["sukhWeb/docs/system-knowledge"]

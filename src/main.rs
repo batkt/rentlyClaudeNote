@@ -1,5 +1,6 @@
 mod claude;
 mod commit;
+mod doc;
 mod protsess;
 mod push;
 
@@ -880,9 +881,18 @@ impl App {
         };
 
         let zamuud: Vec<String> = repos.iter().map(|(_, z)| z.clone()).collect();
+        // git pull-ийн дараа гаргана — жагсаалт Claude-ийн харах кодтой ижил хувилбар
+        let (doc_jagsaalt, doc_ankhaaruulga) = doc::jagsaalt(&repos, &self.config.claude.zaaval_doc).await;
+        for m in &doc_ankhaaruulga {
+            log_write(&self.log, "WARN", &format!("{id}: {m}"));
+        }
         // Алгассан repo, git pull-ийн дүнг цонхны явцад эхэнд нь харуулна
         let buf: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(
-            baikhgui_mur.into_iter().chain(pull_murnuud).collect(),
+            baikhgui_mur
+                .into_iter()
+                .chain(pull_murnuud)
+                .chain(doc_ankhaaruulga)
+                .collect(),
         ));
 
         // Claude эхлэхээс өмнөх commit хийгдээгүй өөрчлөлтийн тамга — ажлын
@@ -916,6 +926,7 @@ impl App {
                 tuukh: &tuukh,
                 umnukh_uurchlult: &umnukh_uurchlult,
                 shalgalt_dir: &shalgalt_dir,
+                doc_jagsaalt: &doc_jagsaalt,
                 asuukh,
                 oilgolt: str_of(ajil, "oilgolt"),
                 asuultuud: &khariulsan,
@@ -1438,6 +1449,7 @@ mod tests {
         assert!(c.claude.git_pull);
         // Дурдаагүй бол автомат push хэнд ч хийхгүй
         assert!(c.claude.avtomat_push.is_empty());
+        assert!(c.claude.zaaval_doc.is_empty());
         assert_eq!(c.shalgakh_secs, 60);
 
         let c: Config = toml::from_str("[claude]\navtomat_push = [\"irtsBack\", \"irtsWeb\"]").unwrap();
